@@ -1,0 +1,6 @@
+RayTracedGL1/External/
+RayTracedGL1/Build/
+vkquake-rt/Windows/VisualStudio/Build-*/
+base/
+stage/
+*.zip

@@ -1,0 +1,154 @@
+name: build-windows
+
+# Builds RayTracedGL1 (with AMD FSR SDK 2.4) + vkQuake-RT for Windows x64 and packages
+# a ready-to-run zip. Pushing a tag "v*" also publishes the zip as a GitHub release.
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VULKAN_SDK_VERSION: 1.3.296.0
+  FFX_SDK_TAG: v2.4.0
+  # official Quake: Ray Traced 1.0.2 (AMD) release: source of the game-side assets
+  # (ovrd/mat, ovrd/*.txt, blue noise, water normals) and the codec/SDL DLLs
+  BASE_RELEASE_REPO: sultim-t/vkquake-rt
+  BASE_RELEASE_TAG: 1.20.2-rt1.0.2
+  BASE_RELEASE_ZIP: quake-rt-1_0_2.zip
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Vulkan SDK
+        id: vkcache
+        uses: actions/cache@v4
+        with:
+          path: C:\VulkanSDK
+          key: vulkan-sdk-${{ env.VULKAN_SDK_VERSION }}
+
+      - name: Install Vulkan SDK
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $v = $env:VULKAN_SDK_VERSION
+          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$v/windows/VulkanSDK-$v-Installer.exe" -OutFile vksdk.exe
+          Start-Process -Wait -FilePath .\vksdk.exe -ArgumentList '--root','C:\VulkanSDK','--accept-licenses','--default-answer','--confirm-command','install'
+          if (-not (Test-Path C:\VulkanSDK\Bin\glslc.exe)) { throw "Vulkan SDK install failed" }
+
+      - name: Use Vulkan SDK
+        shell: pwsh
+        run: |
+          "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
+          "C:\VulkanSDK\Bin" >> $env:GITHUB_PATH
+
+      - name: Fetch AMD FSR SDK ${{ env.FFX_SDK_TAG }} (headers + AMD-signed DLLs)
+        shell: pwsh
+        run: |
+          $dst = "RayTracedGL1/External/FidelityFX-SDK"
+          git clone --depth 1 --branch $env:FFX_SDK_TAG --filter=blob:none --sparse https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git $dst
+          git -C $dst sparse-checkout set --no-cone /Kits/FidelityFX/api/ /Kits/FidelityFX/upscalers/include/ /Kits/FidelityFX/signedbin/ /docs/license.md
+          Get-ChildItem "$dst/Kits/FidelityFX/signedbin" | Format-Table Name, Length
+
+      - name: Compile RTGL1 shaders
+        shell: pwsh
+        working-directory: RayTracedGL1/Source/Shaders
+        run: |
+          New-Item -ItemType Directory -Force ../../Build | Out-Null
+          $inc = @('-I', '.', '-I', '../Generated')
+          Get-ChildItem -Directory -Recurse | ForEach-Object { $inc += @('-I', (Resolve-Path -Relative $_.FullName)) }
+          $exts = '.comp', '.vert', '.frag', '.rgen', '.rahit', '.rchit', '.rmiss'
+          $fail = 0; $n = 0
+          Get-ChildItem -File | Where-Object { $exts -contains $_.Extension } | ForEach-Object {
+            $n++
+            & glslc --target-env=vulkan1.2 @inc $_.Name -o "../../Build/$($_.Name).spv"
+            if ($LASTEXITCODE -ne 0) { $fail++; Write-Host "::error::shader $($_.Name) failed" }
+          }
+          Write-Host "compiled $n shaders, $fail failed"
+          if ($fail -ne 0) { exit 1 }
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build RayTracedGL1
+        shell: pwsh
+        run: |
+          cmake -S RayTracedGL1 -B RayTracedGL1/Build/x64-Release -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DRG_WITH_SURFACE_WIN32=ON `
+            -DRG_WITH_NVIDIA_DLSS=OFF `
+            -DFFX_SDK_DIR="$PWD/RayTracedGL1/External/FidelityFX-SDK"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build RayTracedGL1/Build/x64-Release --config Release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build vkQuake-RT
+        shell: pwsh
+        run: |
+          $env:RTGL1_SDK_PATH = "$PWD\RayTracedGL1"
+          msbuild vkquake-rt\Windows\VisualStudio\vkquake.sln /m /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          $name = "quake-rt-fsr3-$ver"
+          gh release download $env:BASE_RELEASE_TAG -R $env:BASE_RELEASE_REPO -p $env:BASE_RELEASE_ZIP -D base
+          Expand-Archive "base/$env:BASE_RELEASE_ZIP" -DestinationPath stage
+
+          $vkOut  = "vkquake-rt/Windows/VisualStudio/Build-vkquake/x64/Release"
+          $rtOut  = "RayTracedGL1/Build/x64-Release"
+          $ffxBin = "RayTracedGL1/External/FidelityFX-SDK/Kits/FidelityFX/signedbin"
+
+          $exe = Get-ChildItem "$vkOut/*.exe" | Select-Object -First 1
+          Copy-Item $exe.FullName "stage/vkQuake.exe" -Force
+          Copy-Item "$rtOut/RayTracedGL1.dll" stage -Force
+          Copy-Item "$ffxBin/amd_fidelityfx_loader_vk.dll", "$ffxBin/amd_fidelityfx_upscaler_vk.dll" stage -Force
+
+          # shaders must match the RTGL1 build exactly: replace the whole set
+          Remove-Item "stage/ovrd/shaders" -Recurse -Force
+          New-Item -ItemType Directory "stage/ovrd/shaders" | Out-Null
+          Copy-Item "RayTracedGL1/Build/*.spv" "stage/ovrd/shaders/"
+
+          # extras: launchers, handheld preset, expansion copier, docs, licenses
+          Copy-Item "package/*" stage -Recurse -Force
+          Remove-Item "stage/RELEASE_NOTES.md" -Force
+          New-Item -ItemType Directory -Force "stage/licenses" | Out-Null
+          Copy-Item "RayTracedGL1/External/FidelityFX-SDK/docs/license.md" "stage/licenses/AMD-FSR-SDK-license.md"
+          Copy-Item "RayTracedGL1/LICENSE" "stage/licenses/RayTracedGL1-LICENSE.txt"
+          Copy-Item "vkquake-rt/LICENSE.txt" "stage/licenses/vkQuake-GPL-2.0.txt"
+          Rename-Item "stage/Readme.txt" "Readme-original-1.0.2.txt"
+
+          # sanity: everything the game needs is there
+          foreach ($f in 'vkQuake.exe','RayTracedGL1.dll','amd_fidelityfx_loader_vk.dll','amd_fidelityfx_upscaler_vk.dll','SDL2.dll','ovrd/shaders/RtRaygenPrimary.rgen.spv','ovrd/shaders/CmSVGFAtrous_Iter0.comp.spv') {
+            if (-not (Test-Path "stage/$f")) { throw "missing $f in package" }
+          }
+
+          Compress-Archive -Path "stage/*" -DestinationPath "$name.zip"
+          "PKG_NAME=$name" >> $env:GITHUB_ENV
+          Get-Item "$name.zip" | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG_NAME }}
+          path: ${{ env.PKG_NAME }}.zip
+
+      - name: Publish release (tags only)
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME "$env:PKG_NAME.zip" --title "Quake RT + FSR SDK 2.4 $env:GITHUB_REF_NAME" --notes-file package/RELEASE_NOTES.md
