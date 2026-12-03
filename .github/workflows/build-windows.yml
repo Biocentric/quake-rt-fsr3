@@ -151,4 +151,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME "$env:PKG_NAME.zip" --title "Quake RT + FSR SDK 2.4 $env:GITHUB_REF_NAME" --notes-file package/RELEASE_NOTES.md
+          # tags with a suffix (v0.1.0-beta) are published as pre-releases
+          $pre = if ($env:GITHUB_REF_NAME.Contains('-')) { @('--prerelease') } else { @() }
+          gh release create $env:GITHUB_REF_NAME "$env:PKG_NAME.zip" --title "Quake RT + FSR SDK 2.4 $env:GITHUB_REF_NAME" --notes-file package/RELEASE_NOTES.md @pre
