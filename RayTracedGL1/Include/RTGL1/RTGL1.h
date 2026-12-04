@@ -1137,6 +1137,9 @@ typedef struct RgDrawFrameRenderResolutionParams
     // Needed, if pixelized look is needed, but the actual rendering should
     // be done in higher resolution.
     const RgExtent2D            *pPixelizedRenderSize;
+    // AMD FSR: by default a reactive mask is generated for alpha-blended rasterized
+    // geometry (particles, sprites), which reduces smearing. Set to true to skip it.
+    RgBool32                    disableFsrReactiveMask;
 } RgDrawFrameRenderResolutionParams;
 
 typedef struct RgDrawFrameLensFlareParams
@@ -1214,6 +1217,28 @@ RGAPI RgResult RGCONV rgDrawFrame(
 RGAPI RgBool32 RGCONV rgIsRenderUpscaleTechniqueAvailable(
     RgInstance                          rgInstance,
     RgRenderUpscaleTechnique            technique);
+
+#define RG_GPU_TIMINGS_MAX_STAGES 16
+
+// GPU time per renderer stage, smoothed over recent frames (milliseconds).
+typedef struct RgGpuTimings
+{
+    RgBool32    available;
+    uint32_t    stageCount;
+    const char  *stageNames[RG_GPU_TIMINGS_MAX_STAGES];
+    float       stageMs[RG_GPU_TIMINGS_MAX_STAGES];
+    float       totalMs;
+    uint32_t    renderWidth;
+    uint32_t    renderHeight;
+    uint32_t    upscaledWidth;
+    uint32_t    upscaledHeight;
+    // e.g. "FSR 3.1.6", "FSR 4.1.2", "none"
+    char        upscalerName[32];
+} RgGpuTimings;
+
+RGAPI RgResult RGCONV rgGetGpuTimings(
+    RgInstance                          rgInstance,
+    RgGpuTimings                        *pResult);
 
 RGAPI const char* RGCONV rgGetResultDescription(RgResult result);
 

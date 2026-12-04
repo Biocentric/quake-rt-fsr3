@@ -179,6 +179,7 @@ task_handle_t prev_end_rendering_task = INVALID_TASK_HANDLE;
 	CVAR_DEF_T (rt_vintage, "0") \
 	CVAR_DEF_T (rt_upscale_fsr2, "2") \
 	CVAR_DEF_T (rt_fsr_version, "0") \
+	CVAR_DEF_T (rt_fsr_reactive, "1") \
 	CVAR_DEF_T (rt_upscale_dlss, "0") \
 	\
 	CVAR_DEF_T (rt_sensit_dir, "0.4") \
@@ -585,6 +586,32 @@ static void RT_ReloadShaders (void)
 	request_shaders_reload = true;
 }
 
+/*
+=================
+RT_GpuTimes_f -- "rt_gputimes": GPU time per renderer stage, to see where the frame goes
+=================
+*/
+static void RT_GpuTimes_f (void)
+{
+	RgGpuTimings t;
+	uint32_t     i;
+
+	memset (&t, 0, sizeof (t));
+	if (rgGetGpuTimings (vulkan_globals.instance, &t) != RG_SUCCESS || !t.available)
+	{
+		Con_Printf ("GPU timings are not available (no timestamp support?)\n");
+		return;
+	}
+
+	Con_Printf ("GPU %.2f ms/frame (smoothed), render %ux%u -> output %ux%u, upscaler: %s\n",
+		t.totalMs, t.renderWidth, t.renderHeight, t.upscaledWidth, t.upscaledHeight, t.upscalerName);
+	for (i = 0; i < t.stageCount && i < RG_GPU_TIMINGS_MAX_STAGES; i++)
+	{
+		Con_Printf ("  %-16s %6.2f ms  %4.1f%%\n", t.stageNames[i], t.stageMs[i],
+			t.totalMs > 0.0f ? 100.0f * t.stageMs[i] / t.totalMs : 0.0f);
+	}
+}
+
 static void RT_SwitchRenderer (void)
 {
 	int newval = !CVAR_TO_BOOL (rt_classic_render);
@@ -697,6 +724,7 @@ static void GL_InitInstance (void)
 
 	Cmd_AddCommand ("rt_pfnreloadshaders", RT_ReloadShaders);
 	Cmd_AddCommand ("rt_pfnswitch", RT_SwitchRenderer);
+	Cmd_AddCommand ("rt_gputimes", RT_GpuTimes_f);
 	Cmd_AddCommand ("rt_pfnwlight_add", RT_CustomLights_AddCmd);
 	Cmd_AddCommand ("rt_pfnwlight_remove", RT_CustomLights_RemoveCmd);
 	Cmd_AddCommand ("rt_pfnportal", RT_PrintNearestPortal);
@@ -1052,6 +1080,7 @@ static void GL_EndRenderingTask (end_rendering_parms_t *parms)
 	RgDrawFrameRenderResolutionParams resolution_params = {0};
 	ResolutionToRtgl (&resolution_params, winsize, &pixstorage);
 	UpscaleCvarsToRtgl (&resolution_params);
+	resolution_params.disableFsrReactiveMask = !CVAR_TO_BOOL (rt_fsr_reactive);
 
 	RgDrawFrameIlluminationParams illum_params = {
 	    .maxBounceShadows = CVAR_TO_UINT32 (rt_shadowrays),

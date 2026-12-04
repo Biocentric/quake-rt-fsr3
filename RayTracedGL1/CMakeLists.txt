@@ -78,6 +78,7 @@ set(Sources
     "Source/DecalManager.cpp"
     "Source/EffectBase.cpp"
     "Source/LightGrid.cpp"
+    "Source/GpuProfiler.cpp"
     "Source/Stb/stb_image.cpp"
     "Source/ImageLoaderDev.cpp"
     "Source/PortalList.cpp"

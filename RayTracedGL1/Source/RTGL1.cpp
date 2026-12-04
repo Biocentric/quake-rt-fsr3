@@ -275,6 +275,11 @@ RgBool32 rgIsRenderUpscaleTechniqueAvailable(RgInstance rgInstance, RgRenderUpsc
 }
 
 
+RgResult rgGetGpuTimings(RgInstance rgInstance, RgGpuTimings *pResult)
+{
+    return Call(rgInstance, &VulkanDevice::GetGpuTimings, pResult);
+}
+
 const char *rgGetResultDescription(RgResult result)
 {
     return RgException::GetRgResultName(result);

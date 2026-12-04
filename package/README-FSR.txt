@@ -32,11 +32,31 @@ of ray traced volumetrics, one reflection bounce, fewer shadow rays, 40 fps cap.
 For more speed, run the game at 1280x800 and let the driver scale it to the screen
 (Radeon Super Resolution in AMD Software).
 
+Play-Handheld-Eco.bat (id1\handheld-eco.cfg) goes further for lower power and heat:
+28 % internal resolution, no bloom, no chromatic aberration, no volumetric light.
+
+Where does the frame go? Open the console (~) in a busy scene and type
+    rt_gputimes
+It lists the GPU milliseconds per renderer stage (smoothed). At very low internal
+resolutions the stages that run at OUTPUT resolution (upscale, post effects, HUD/present)
+become a large share: lowering the output resolution (e.g. 960x600 + Radeon Super Resolution)
+then saves more than lowering rt_renderscale further.
+
+Lower power at the same frame rate:
+  * cap the frame rate (host_maxfps 40, or 30 + AMD Fluid Motion Frames 2 to show 60)
+  * then lower the handheld's TDP step by step until the cap is no longer held
+  * turn off CPU boost in the handheld's control software: Quake needs little CPU,
+    and the GPU gets the shared power budget
+
 SETTINGS (console)
 ------------------
   rt_upscale_fsr2 0..5   0 off, 1 Quality, 2 Balanced, 3 Performance, 4 Ultra Performance,
                          5 custom (render scale from rt_renderscale, 20-100 %)
   rt_fsr_version  0|3|2  0 = best available (default), 3 = force FSR 3.1, 2 = force FSR 2
+  rt_fsr_reactive 1|0    reactive mask for particles/explosions (default 1)
+  rt_gputimes            print GPU time per renderer stage
+  rt_ef_chraber   0..1   chromatic aberration (default 0.3, 0 skips the pass)
+  rt_bloom_intensity N   bloom (0 skips the bloom passes)
   rt_volume_type  0|1|2  volumetric light: off / simple / ray traced
   rt_reflrefr_depth N    reflection/refraction bounces (default 2)
   rt_shadowrays   N      shadow rays for the first N bounces (default 2)

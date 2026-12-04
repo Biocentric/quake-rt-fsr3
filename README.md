@@ -28,15 +28,18 @@ Untested builds are also available as artifacts of each [CI run](../../actions).
   - no `HIGH_DYNAMIC_RANGE` flag, because the input is already tonemapped
   - history reset when the context is recreated
 - Device creation enables `shaderInt8` and `shaderIntegerDotProduct` where the GPU supports them (used by the INT8 FSR 4 models).
+- FSR reactive mask: `FINAL` is copied to the new `FinalOpaque` image before rasterized (alpha-blended) geometry is drawn; afterwards the FidelityFX generate-reactive dispatch writes `FsrReactive`, which is passed to the upscaler. Switch: `RgDrawFrameRenderResolutionParams::disableFsrReactiveMask`.
+- `Source/GpuProfiler.{h,cpp}` and `rgGetGpuTimings()`: timestamp queries around 13 renderer stages, read back one frame-index cycle later (no stall) and smoothed.
 - Kept from the f1am3d port: the AMD VMA pool fix, the missing `VK_KHR_get_memory_requirements2`, and the denoiser history clamp (less muzzle-flash burn-in).
 - `CMakeLists.txt`: `FFX_SDK_DIR` points to a FidelityFX-SDK v2.4.0 checkout.
 
 **vkQuake-RT** (`vkquake-rt/`, base: upstream `master` @ `bb4a10e`)
 
 - New cvar `rt_fsr_version` (0 = best available, the default; 3 = FSR 3.1; 2 = FSR 2). `rt_upscale_fsr2` stays the quality mode, so old configs keep working.
+- New cvar `rt_fsr_reactive` (default 1) and console command `rt_gputimes`.
 - The menu row now reads "AMD FSR".
 
-**package/**: launchers, the handheld preset `id1/handheld.cfg`, and `Copy-Steam-Expansions.ps1`.
+**package/**: launchers, the handheld presets `id1/handheld.cfg` and `id1/handheld-eco.cfg`, and `Copy-Steam-Expansions.ps1`.
 
 ## Building
 
@@ -53,7 +56,7 @@ Push a `v*` tag to publish a release.
 ## Roadmap
 
 See [docs/PLAN.md](docs/PLAN.md). Next steps:
-- reactive and transparency masks for particles and water
+- use `rt_gputimes` numbers from real hardware to pick renderer optimizations (half-resolution indirect light, cheaper denoising)
 - FSR 4 Lite on Linux through [ffx-vk-linux](https://github.com/DuIslingr/ffx-vk-linux)
 - renderer optimizations for small RDNA3 iGPUs
 

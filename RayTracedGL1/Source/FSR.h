@@ -68,8 +68,22 @@ namespace RTGL1
 
         static RgFloat2D GetJitter(const ResolutionState &resolutionState, uint32_t frameId);
 
+        // Reactive mask (tells FSR where alpha-blended geometry is: particles, sprites, explosions):
+        // 1) copy FINAL right before rasterized geometry is drawn into it,
+        // 2) after that geometry, let the FidelityFX runtime compare both images.
+        // Both are no-ops if FSR is not active. Apply() uses the mask if step 2 ran this frame.
+        void CopyOpaqueColor(VkCommandBuffer cmd, uint32_t frameIndex,
+                             const std::shared_ptr<Framebuffers> &framebuffers,
+                             const RenderResolutionHelper &renderResolution);
+        void GenerateReactiveMask(VkCommandBuffer cmd, uint32_t frameIndex,
+                                  const std::shared_ptr<Framebuffers> &framebuffers,
+                                  const RenderResolutionHelper &renderResolution);
+
         // Checks whether the FidelityFX DLLs offer a provider for the requested technique on this device.
         bool IsUpscaleVersionAvailable(RgRenderUpscaleTechnique technique) const;
+
+        // "FSR 3.1.6" etc. of the current context, or "FSR (inactive)"
+        const char* GetActiveVersionName() const { return m_activeVersionName; }
 
     private:
         void RecreateContext();
@@ -93,6 +107,9 @@ namespace RTGL1
 
         bool             m_hasSize;
         bool             m_resetHistory;
+        bool             m_opaqueCopied;
+        bool             m_reactiveReady;
+        char             m_activeVersionName[32];
 
         static inline ffxContext s_contextForJitter = nullptr;
     };

@@ -224,6 +224,11 @@ VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         physDevice->Get(),
         userPrint.get());
 
+    gpuProfiler         = std::make_unique<GpuProfiler>(
+        device,
+        physDevice->Get(),
+        queues->GetIndexGraphics());
+
     nvDlss              = std::make_shared<DLSS>(
         instance, 
         device, 
@@ -308,6 +313,7 @@ VulkanDevice::~VulkanDevice()
     imageComposition.reset();
     bloom.reset();
     amdFsr.reset();
+    gpuProfiler.reset();
     nvDlss.reset();
     sharpening.reset();
     effectWipe.reset();

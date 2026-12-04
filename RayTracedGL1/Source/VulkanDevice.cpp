@@ -99,6 +99,9 @@ VkCommandBuffer VulkanDevice::BeginFrame(const RgStartFrameInfo &startInfo)
 
     VkCommandBuffer cmd = cmdManager->StartGraphicsCmd();
 
+    // read back GPU times of the frame that used this index before, start new ones
+    gpuProfiler->BeginFrame(cmd, frameIndex);
+
     BeginCmdLabel(cmd, "Prepare for frame");
 
     // start dynamic geometry recording to current frame
@@ -598,6 +601,7 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
                           uniform->GetData()->rayCullMaskWorld, 
                           allowGeometryWithSkyFlag,
                           drawInfo.disableRayTracedGeometry);
+    gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_SCENE_AS);
 
 
     framebuffers->PrepareForSize(renderResolution.GetResolutionState());
@@ -616,6 +620,7 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
             rasterizer->DrawSkyToAlbedo(cmd, frameIndex, textureManager, uniform->GetData()->view, skyViewerPosition.data, uniform->GetData()->projection, jitter, renderResolution);
         }
     }
+    gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_SKY_RASTER);
 
 
     {
@@ -623,6 +628,7 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
 
         decalManager->SubmitForFrame(cmd, frameIndex);
         portalList->SubmitForFrame(cmd, frameIndex);
+        gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_LIGHT_GRID);
 
         const auto params = pathTracer->Bind( cmd,
                                               frameIndex,
@@ -643,25 +649,39 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
 
         // draw decals on top of primary surface
         decalManager->Draw(cmd, frameIndex, uniform, framebuffers, textureManager);
+        gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_PRIMARY);
 
         if (uniform->GetData()->reflectRefractMaxDepth > 0)
         {
             pathTracer->TraceReflectionRefractionRays(params);
         }
+        gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_REFL_REFR);
 
         scene->GetLightManager()->BarrierLightGrid(cmd, frameIndex);
         pathTracer->CalculateInitialReservoirs(params);
         pathTracer->TraceDirectllumination(params);
+        gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_DIRECT);
         pathTracer->TraceIndirectllumination(params);
+        gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_INDIRECT);
         pathTracer->TraceVolumetric(params);
+        gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_VOLUMETRIC);
 
         pathTracer->CalculateGradientsSamples(params);
         denoiser->Denoise(cmd, frameIndex, uniform);
         volumetric->ProcessScattering( cmd, frameIndex, uniform.get(), blueNoise.get() );
         tonemapping->CalculateExposure(cmd, frameIndex, uniform);
+        gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_DENOISE);
     }
 
     imageComposition->PrepareForRaster( cmd, frameIndex, uniform.get() );
+
+    const bool fsrReactiveMask = renderResolution.IsAmdFsrEnabled() && !drawInfo.disableRasterization &&
+                                 !( drawInfo.pRenderResolutionParams && drawInfo.pRenderResolutionParams->disableFsrReactiveMask );
+    if( fsrReactiveMask )
+    {
+        // FINAL holds only the path traced (opaque) image here
+        amdFsr->CopyOpaqueColor( cmd, frameIndex, framebuffers, renderResolution );
+    }
     volumetric->BarrierToReadScattering( cmd, frameIndex );
     volumetric->BarrierToReadIllumination( cmd );
 
@@ -682,6 +702,12 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
             drawInfo.pLensFlareParams );
     }
 
+    if( fsrReactiveMask )
+    {
+        // FINAL now also has particles / sprites: the difference is the reactive mask
+        amdFsr->GenerateReactiveMask( cmd, frameIndex, framebuffers, renderResolution );
+    }
+
     imageComposition->Finalize(
         cmd, frameIndex, uniform.get(), tonemapping.get(), volumetric.get() );
 
@@ -693,6 +719,8 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
         bloom->Prepare(cmd, frameIndex, uniform, tonemapping);
     }
 
+
+    gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_COMPOSE);
 
     FramebufferImageIndex accum = FramebufferImageIndex::FB_IMAGE_INDEX_FINAL;
     {
@@ -723,6 +751,7 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
         accum = framebuffers->BlitForEffects(
             cmd, frameIndex, accum, renderResolution.GetBlitFilter(), pixelized );
     }
+    gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_UPSCALE);
 
 
     const CommonnlyUsedEffectArguments args = { cmd, frameIndex, framebuffers, uniform, renderResolution.UpscaledWidth(), renderResolution.UpscaledHeight(), (float)currentFrameTime };
@@ -767,6 +796,8 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
         }
     }
 
+    gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_POSTFX);
+
     // draw geometry such as HUD into an upscaled framebuf
     if (!drawInfo.disableRasterization)
     {
@@ -798,6 +829,7 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
 
     // blit result image to present on a surface
     framebuffers->PresentToSwapchain( cmd, frameIndex, swapchain, accum, VK_FILTER_NEAREST );
+    gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_HUD_PRESENT);
 }
 
 void VulkanDevice::EndFrame(VkCommandBuffer cmd)
@@ -906,6 +938,27 @@ bool RTGL1::VulkanDevice::IsRenderUpscaleTechniqueAvailable(RgRenderUpscaleTechn
         default:
             throw RgException(RG_WRONG_ARGUMENT, "Incorrect technique was passed to rgIsRenderUpscaleTechniqueAvailable");
     }
+}
+
+void VulkanDevice::GetGpuTimings(RgGpuTimings *pResult) const
+{
+    if (pResult == nullptr)
+    {
+        throw RgException(RG_WRONG_ARGUMENT, "Argument is null");
+    }
+
+    *pResult = {};
+    gpuProfiler->Fill(pResult);
+
+    pResult->renderWidth    = renderResolution.Width();
+    pResult->renderHeight   = renderResolution.Height();
+    pResult->upscaledWidth  = renderResolution.UpscaledWidth();
+    pResult->upscaledHeight = renderResolution.UpscaledHeight();
+
+    const char *name = renderResolution.IsAmdFsrEnabled() ? amdFsr->GetActiveVersionName()
+                     : renderResolution.IsNvDlssEnabled() ? "DLSS"
+                     : "none";
+    snprintf(pResult->upscalerName, sizeof(pResult->upscalerName), "%s", name);
 }
 
 void VulkanDevice::Print(const char *pMessage) const

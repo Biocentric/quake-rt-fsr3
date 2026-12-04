@@ -108,14 +108,26 @@ namespace
         return res;
     }
 
+    // FidelityFX expects read-only inputs in SHADER_READ_ONLY_OPTIMAL and the UAV in GENERAL;
+    // RTGL1 keeps framebuffers in GENERAL. Forward: GENERAL -> FFX layouts, backwards: reverse.
     template <size_t N>
     void InsertBarriers(
         VkCommandBuffer cmd, uint32_t frameIndex,
         RTGL1::Framebuffers& framebuffers,
         const RTGL1::FramebufferImageIndex (&inputsAndOutput)[N],
-        bool isBackwards)
+        bool isBackwards,
+        RTGL1::FramebufferImageIndex uavImage = OUTPUT_IMAGE_INDEX)
     {
-        assert(std::find(std::begin(inputsAndOutput), std::end(inputsAndOutput), OUTPUT_IMAGE_INDEX) != std::end(inputsAndOutput));
+        assert(std::find(std::begin(inputsAndOutput), std::end(inputsAndOutput), uavImage) != std::end(inputsAndOutput));
+
+        constexpr VkPipelineStageFlags2 producers =
+            VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        constexpr VkAccessFlags2 producerAccess =
+            VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT |
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+            VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT;
 
         VkImageMemoryBarrier2 barriers[N];
         for (size_t i = 0; i < N; i++)
@@ -123,12 +135,12 @@ namespace
             auto& b = barriers[i];
             b = {};
             b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-            b.srcStageMask = VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-            b.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT;
+            b.srcStageMask = producers;
+            b.srcAccessMask = producerAccess;
             b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-            b.dstAccessMask = inputsAndOutput[i] == OUTPUT_IMAGE_INDEX ? VK_ACCESS_2_SHADER_WRITE_BIT : VK_ACCESS_2_SHADER_READ_BIT;
+            b.dstAccessMask = inputsAndOutput[i] == uavImage ? VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT : VK_ACCESS_2_SHADER_READ_BIT;
             b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-            b.newLayout = inputsAndOutput[i] == OUTPUT_IMAGE_INDEX ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            b.newLayout = inputsAndOutput[i] == uavImage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             b.image = framebuffers.GetImage(inputsAndOutput[i], frameIndex);
@@ -178,6 +190,9 @@ RTGL1::FSR::FSR(VkDevice _device, VkPhysicalDevice _physDevice, UserPrint* pUser
     , m_displayHeight(0)
     , m_hasSize(false)
     , m_resetHistory(true)
+    , m_opaqueCopied(false)
+    , m_reactiveReady(false)
+    , m_activeVersionName("FSR (inactive)")
 {
 }
 
@@ -375,6 +390,8 @@ void RTGL1::FSR::RecreateContext()
     pv.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
     ffxQuery(&m_context, &pv.header);
 
+    snprintf(m_activeVersionName, sizeof(m_activeVersionName), "FSR %s", pv.versionName ? pv.versionName : "?");
+
     char buf[256];
     snprintf(buf, sizeof(buf), "FSR: active upscaler version %s (render %ux%u -> %ux%u)",
              pv.versionName ? pv.versionName : "unknown",
@@ -390,6 +407,7 @@ void RTGL1::FSR::DestroyContext()
         m_context = nullptr;
     }
     s_contextForJitter = nullptr;
+    snprintf(m_activeVersionName, sizeof(m_activeVersionName), "%s", "FSR (inactive)");
 }
 
 RTGL1::FramebufferImageIndex RTGL1::FSR::Apply(
@@ -415,6 +433,7 @@ RTGL1::FramebufferImageIndex RTGL1::FSR::Apply(
         FI::FB_IMAGE_INDEX_FINAL,
         FI::FB_IMAGE_INDEX_DEPTH_NDC,
         FI::FB_IMAGE_INDEX_MOTION_DLSS,
+        FI::FB_IMAGE_INDEX_FSR_REACTIVE,
         OUTPUT_IMAGE_INDEX
     };
     InsertBarriers(cmd, frameIndex, *framebuffers, images, false);
@@ -426,8 +445,10 @@ RTGL1::FramebufferImageIndex RTGL1::FSR::Apply(
     info.depth              = ToFfxApiResource(FI::FB_IMAGE_INDEX_DEPTH_NDC,   frameIndex, *framebuffers, rs);
     info.motionVectors      = ToFfxApiResource(FI::FB_IMAGE_INDEX_MOTION_DLSS, frameIndex, *framebuffers, rs);
     info.exposure           = {};
-    // TODO (plan phase 1b): reactive + transparency/composition masks for particles, water, portals
-    info.reactive           = {};
+    // reactive mask from GenerateReactiveMask(): alpha-blended particles / sprites / explosions
+    info.reactive           = m_reactiveReady
+                                  ? ToFfxApiResource(FI::FB_IMAGE_INDEX_FSR_REACTIVE, frameIndex, *framebuffers, rs)
+                                  : FfxApiResource{};
     info.transparencyAndComposition = {};
     info.output             = ToFfxApiResource(OUTPUT_IMAGE_INDEX, frameIndex, *framebuffers, rs);
     // Same sign convention as the original, tested FSR 2.1 integration of RTGL1
@@ -452,7 +473,9 @@ RTGL1::FramebufferImageIndex RTGL1::FSR::Apply(
     info.viewSpaceToMetersFactor = 1.0f;
     info.flags              = 0;
 
-    m_resetHistory = false;
+    m_resetHistory  = false;
+    m_opaqueCopied  = false;
+    m_reactiveReady = false;
 
     ffxReturnCode_t r = ffxDispatch(&m_context, &info.header);
     if (r != FFX_API_RETURN_OK)
@@ -499,4 +522,138 @@ RgFloat2D RTGL1::FSR::GetJitter(const ResolutionState& resolutionState, uint32_t
     ffxQuery(&s_contextForJitter, &offsetDesc.header);
 
     return jitter;
+}
+
+void RTGL1::FSR::CopyOpaqueColor(VkCommandBuffer cmd, uint32_t frameIndex,
+                                 const std::shared_ptr<Framebuffers>& framebuffers,
+                                 const RenderResolutionHelper& renderResolution)
+{
+    m_opaqueCopied  = false;
+    m_reactiveReady = false;
+    if (!m_context)
+    {
+        return;
+    }
+
+    using FI = RTGL1::FramebufferImageIndex;
+    const ResolutionState& rs = renderResolution.GetResolutionState();
+
+    auto [srcImage, srcView, srcFormat, srcSize] = framebuffers->GetImageHandles(FI::FB_IMAGE_INDEX_FINAL, frameIndex, rs);
+    auto [dstImage, dstView, dstFormat, dstSize] = framebuffers->GetImageHandles(FI::FB_IMAGE_INDEX_FINAL_OPAQUE, frameIndex, rs);
+
+    const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+
+    {
+        VkImageMemoryBarrier2 b[2] = {};
+        // FINAL: written by the checkerboard compute pass -> copy source
+        b[0].sType         = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        b[0].srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
+        b[0].srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+        b[0].dstStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        b[0].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+        b[0].oldLayout     = VK_IMAGE_LAYOUT_GENERAL;
+        b[0].newLayout     = VK_IMAGE_LAYOUT_GENERAL;
+        b[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b[0].image         = srcImage;
+        b[0].subresourceRange = range;
+        // FINAL_OPAQUE: previous readers (last frame's reactive generation) -> copy destination
+        b[1]               = b[0];
+        b[1].srcStageMask  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        b[1].srcAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+        b[1].dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        b[1].image         = dstImage;
+
+        VkDependencyInfoKHR dep = {};
+        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR;
+        dep.imageMemoryBarrierCount = 2;
+        dep.pImageMemoryBarriers = b;
+        svkCmdPipelineBarrier2KHR(cmd, &dep);
+    }
+
+    VkImageCopy region = {};
+    region.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    region.extent         = { std::min(rs.renderWidth, std::min(srcSize.width, dstSize.width)),
+                              std::min(rs.renderHeight, std::min(srcSize.height, dstSize.height)),
+                              1 };
+    vkCmdCopyImage(cmd, srcImage, VK_IMAGE_LAYOUT_GENERAL, dstImage, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+
+    {
+        VkImageMemoryBarrier2 b[2] = {};
+        // FINAL: copy source -> rasterized geometry (color attachment) and compute passes
+        b[0].sType         = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        b[0].srcStageMask  = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        b[0].srcAccessMask = 0;
+        b[0].dstStageMask  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b[0].dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+                             VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+        b[0].oldLayout     = VK_IMAGE_LAYOUT_GENERAL;
+        b[0].newLayout     = VK_IMAGE_LAYOUT_GENERAL;
+        b[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b[0].image         = srcImage;
+        b[0].subresourceRange = range;
+        // FINAL_OPAQUE: copy destination -> read by the reactive mask generation
+        b[1]               = b[0];
+        b[1].srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        b[1].dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b[1].dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+        b[1].image         = dstImage;
+
+        VkDependencyInfoKHR dep = {};
+        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR;
+        dep.imageMemoryBarrierCount = 2;
+        dep.pImageMemoryBarriers = b;
+        svkCmdPipelineBarrier2KHR(cmd, &dep);
+    }
+
+    m_opaqueCopied = true;
+}
+
+void RTGL1::FSR::GenerateReactiveMask(VkCommandBuffer cmd, uint32_t frameIndex,
+                                      const std::shared_ptr<Framebuffers>& framebuffers,
+                                      const RenderResolutionHelper& renderResolution)
+{
+    m_reactiveReady = false;
+    if (!m_context || !m_opaqueCopied)
+    {
+        return;
+    }
+
+    using FI = RTGL1::FramebufferImageIndex;
+    const ResolutionState& rs = renderResolution.GetResolutionState();
+
+    FI images[] =
+    {
+        FI::FB_IMAGE_INDEX_FINAL_OPAQUE,
+        FI::FB_IMAGE_INDEX_FINAL,
+        FI::FB_IMAGE_INDEX_FSR_REACTIVE,
+    };
+    InsertBarriers(cmd, frameIndex, *framebuffers, images, false, FI::FB_IMAGE_INDEX_FSR_REACTIVE);
+
+    ffxDispatchDescUpscaleGenerateReactiveMask desc = {};
+    desc.header.type       = FFX_API_DISPATCH_DESC_TYPE_UPSCALE_GENERATEREACTIVEMASK;
+    desc.commandList       = cmd;
+    desc.colorOpaqueOnly   = ToFfxApiResource(FI::FB_IMAGE_INDEX_FINAL_OPAQUE, frameIndex, *framebuffers, rs);
+    desc.colorPreUpscale   = ToFfxApiResource(FI::FB_IMAGE_INDEX_FINAL,        frameIndex, *framebuffers, rs);
+    desc.outReactive       = ToFfxApiResource(FI::FB_IMAGE_INDEX_FSR_REACTIVE, frameIndex, *framebuffers, rs);
+    desc.outReactive.description.usage = FFX_API_RESOURCE_USAGE_UAV;
+    desc.outReactive.state             = FFX_API_RESOURCE_STATE_UNORDERED_ACCESS;
+    desc.renderSize        = { rs.renderWidth, rs.renderHeight };
+    // AMD sample defaults. Both inputs are the HDR image (before RTGL1's tonemapping),
+    // so let the runtime tonemap before comparing.
+    desc.scale             = 0.9f;
+    desc.cutoffThreshold   = 0.2f;
+    desc.binaryValue       = 0.9f;
+    desc.flags             = FFX_UPSCALE_AUTOREACTIVEFLAGS_APPLY_TONEMAP |
+                             FFX_UPSCALE_AUTOREACTIVEFLAGS_APPLY_THRESHOLD |
+                             FFX_UPSCALE_AUTOREACTIVEFLAGS_USE_COMPONENTS_MAX;
+
+    const ffxReturnCode_t r = ffxDispatch(&m_context, &desc.header);
+
+    InsertBarriers(cmd, frameIndex, *framebuffers, images, true, FI::FB_IMAGE_INDEX_FSR_REACTIVE);
+
+    m_reactiveReady = (r == FFX_API_RETURN_OK);
 }

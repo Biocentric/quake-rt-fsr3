@@ -795,6 +795,8 @@ FRAMEBUFFERS = {
     "Throughput"                        : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "PreFinal"                          : (TYPE_PACK_11,    COMPONENT_RGB,  0),
     "Final"                             : (TYPE_PACK_11,    COMPONENT_RGB,  FRAMEBUF_FLAGS_IS_ATTACHMENT),
+    "FinalOpaque"                       : (TYPE_PACK_11,    COMPONENT_RGB,  FRAMEBUF_FLAGS_USAGE_TRANSFER),  # copy of Final before rasterized (alpha-blended) geometry, for the FSR reactive mask
+    "FsrReactive"                       : (TYPE_UNORM8,     COMPONENT_R,    0),                              # FSR reactive mask
 
     "UpscaledPing"                      : (TYPE_PACK_11,    COMPONENT_RGB,  FRAMEBUF_FLAGS_IS_ATTACHMENT | FRAMEBUF_FLAGS_UPSCALED_SIZE | FRAMEBUF_FLAGS_USAGE_TRANSFER),  # dst for DLSS and blitting in,
     "UpscaledPong"                      : (TYPE_PACK_11,    COMPONENT_RGB,  FRAMEBUF_FLAGS_IS_ATTACHMENT | FRAMEBUF_FLAGS_UPSCALED_SIZE | FRAMEBUF_FLAGS_USAGE_TRANSFER),  #       src for WipeEffectSource 

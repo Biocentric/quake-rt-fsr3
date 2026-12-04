@@ -53,6 +53,7 @@
 #include "EffectSimple_Instances.h"
 #include "LightGrid.h"
 #include "FSR.h"
+#include "GpuProfiler.h"
 #include "FrameState.h"
 #include "LibraryConfig.h"
 #include "PortalList.h"
@@ -109,6 +110,7 @@ public:
 
     bool IsSuspended() const;
     bool IsRenderUpscaleTechniqueAvailable(RgRenderUpscaleTechnique technique) const;
+    void GetGpuTimings(RgGpuTimings *pResult) const;
 
 
     void Print(const char *pMessage) const;
@@ -175,6 +177,7 @@ private:
     std::shared_ptr<ImageComposition>       imageComposition;
     std::shared_ptr<Bloom>                  bloom;
     std::shared_ptr<FSR>                    amdFsr;
+    std::unique_ptr<GpuProfiler>            gpuProfiler;
     std::shared_ptr<DLSS>                   nvDlss;
     std::shared_ptr<Sharpening>             sharpening;
     std::shared_ptr<EffectWipe>                 effectWipe;
