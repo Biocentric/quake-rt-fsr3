@@ -10,6 +10,7 @@ Written 2026-12-03. Nothing has been built or measured yet. This plan comes from
   - FSR reactive mask (Phase 1, step 4), via a FINAL copy plus FidelityFX generate-reactive. `rt_fsr_reactive` toggles it.
   - `rt_gputimes`: a per-stage GPU timer. This is the Phase 3 "profile first" tool, so it runs on the handheld itself, no RGP needed.
   - `handheld-eco.cfg`: 28 % render scale, no bloom, no chromatic aberration, no volumetrics.
+- **v0.3.0 (Phase 4, built in):** in-game FSR frame generation via the FSR SDK 2.4 Vulkan proxy swapchain. The user prefers this over AMD Software/AFMF. Enabled at startup with `rt_framegen 1` (`Play-Handheld-FrameGen.bat`). It uses a HUD-less copy for the HUD, runs interpolation on the game queue (no async), and adds extra present/async/acquire queues. It is the riskiest change: it replaces the swapchain path. Without `rt_framegen 1`, behaviour is the same as v0.2.
 - **Next:** get `rt_gputimes` output from the handheld in a busy scene, then pick the Phase 3 item that targets the largest stage. At UP the output-resolution stages (FSR, post effects, HUD) are expected to dominate, which would make a lower output resolution the next lever.
 
 ---
