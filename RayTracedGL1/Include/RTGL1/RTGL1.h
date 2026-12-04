@@ -264,6 +264,13 @@ typedef struct RgInstanceCreateInfo
     RgTextureSwizzling          pbrTextureSwizzling;
 
     RgBool32                    effectWipeIsUsed;
+
+    // AMD FSR frame generation (FSR SDK 2.4, amd_fidelityfx_framegeneration_vk.dll).
+    // If true, the swapchain is created through the FSR frame generation proxy swapchain,
+    // which presents one generated frame between each pair of rendered frames when enabled
+    // per frame with RgDrawFrameFrameGenerationParams. Requires extra queues; if the device
+    // or the DLLs can't provide it, a regular swapchain is used and a message is printed.
+    RgBool32                    enableFsrFrameGeneration;
 } RgInstanceCreateInfo;
 
 RGAPI RgResult RGCONV rgCreateInstance(
@@ -1126,6 +1133,17 @@ typedef enum RgRenderResolutionMode
     RG_RENDER_RESOLUTION_MODE_NATIVE_AA,        // FSR3.1 Native AA (1.0x ratio, anti-aliasing only)
 } RgRenderResolutionMode;
 
+typedef struct RgDrawFrameFrameGenerationParams
+{
+    // Generate frames (only if the instance was created with enableFsrFrameGeneration).
+    RgBool32    enable;
+    // Camera moved discontinuously (teleport, level change). Also detected automatically
+    // from large camera jumps.
+    RgBool32    resetHistory;
+    // Draw FSR frame generation debug views / pacing lines.
+    RgBool32    debugView;
+} RgDrawFrameFrameGenerationParams;
+
 typedef struct RgDrawFrameRenderResolutionParams
 {
     RgRenderUpscaleTechnique    upscaleTechnique;
@@ -1205,6 +1223,8 @@ typedef struct RgDrawFrameInfo
     const RgDrawFrameLightmapParams             *pLightmapParams;
     const RgDrawFrameDebugParams                *pDebugParams;
     RgDrawFramePostEffectsParams                postEffectParams;
+    // Can be null: no frame generation.
+    const RgDrawFrameFrameGenerationParams      *pFrameGenerationParams;
 
 } RgDrawFrameInfo;
 
@@ -1234,6 +1254,8 @@ typedef struct RgGpuTimings
     uint32_t    upscaledHeight;
     // e.g. "FSR 3.1.6", "FSR 4.1.2", "none"
     char        upscalerName[32];
+    // FSR frame generation is presenting generated frames
+    RgBool32    frameGenerationActive;
 } RgGpuTimings;
 
 RGAPI RgResult RGCONV rgGetGpuTimings(

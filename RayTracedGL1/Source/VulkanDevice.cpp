@@ -82,6 +82,7 @@ VkCommandBuffer VulkanDevice::BeginFrame(const RgStartFrameInfo &startInfo)
 
     if (startInfo.requestShaderReload)
     {
+        WaitForFrameGenerationPresents();
         shaderManager->ReloadShaders();
     }
 
@@ -798,6 +799,15 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
 
     gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_POSTFX);
 
+    // FSR frame generation: the frame without HUD, so the HUD is not interpolated
+    if( swapchain->IsFrameGenerationSwapchain() && drawInfo.pFrameGenerationParams &&
+        drawInfo.pFrameGenerationParams->enable )
+    {
+        auto [ hudlessSrc, hudlessView, hudlessFormat, hudlessSize ] =
+            framebuffers->GetImageHandles( accum, frameIndex, renderResolution.GetResolutionState() );
+        frameGeneration->CopyHudless( cmd, hudlessSrc, hudlessSize );
+    }
+
     // draw geometry such as HUD into an upscaled framebuf
     if (!drawInfo.disableRasterization)
     {
@@ -829,7 +839,32 @@ void VulkanDevice::Render(VkCommandBuffer cmd, const RgDrawFrameInfo &drawInfo)
 
     // blit result image to present on a surface
     framebuffers->PresentToSwapchain( cmd, frameIndex, swapchain, accum, VK_FILTER_NEAREST );
+
+    // FSR frame generation: configure (every frame) + prepare; the generated frame itself
+    // is made by the proxy swapchain during Present()
+    if( swapchain->IsFrameGenerationSwapchain() )
+    {
+        frameGeneration->Prepare( cmd,
+                                  frameIndex,
+                                  framebuffers,
+                                  renderResolution,
+                                  jitter,
+                                  uniform->GetData()->timeDelta,
+                                  drawInfo.cameraNear,
+                                  drawInfo.cameraFar,
+                                  drawInfo.fovYRadians,
+                                  uniform->GetData()->invView,
+                                  drawInfo.pFrameGenerationParams );
+    }
     gpuProfiler->Mark(cmd, frameIndex, GpuProfiler::STAGE_HUD_PRESENT);
+}
+
+void VulkanDevice::WaitForFrameGenerationPresents()
+{
+    if( frameGeneration && swapchain && swapchain->IsFrameGenerationSwapchain() )
+    {
+        frameGeneration->WaitForPresents();
+    }
 }
 
 void VulkanDevice::EndFrame(VkCommandBuffer cmd)
@@ -890,6 +925,14 @@ void VulkanDevice::DrawFrame(const RgDrawFrameInfo *drawInfo)
 
     renderResolution.Setup(drawInfo->pRenderResolutionParams,
                            swapchain->GetWidth(), swapchain->GetHeight(), nvDlss);
+
+    // resolution / upscaler changes call vkDeviceWaitIdle: drain the frame generation presents first
+    if (!lastResolutionState.has_value() || *lastResolutionState != renderResolution.GetResolutionState() ||
+        !lastUpscaleTechnique.has_value() || *lastUpscaleTechnique != renderResolution.GetUpscaleTechnique())
+    {
+        WaitForFrameGenerationPresents();
+        lastResolutionState = renderResolution.GetResolutionState();
+    }
 
     // Tell the FidelityFX framework which FSR version to use (FSR 2 or FSR 3.1),
     // but only when the technique actually changes (or on the first frame).
@@ -959,6 +1002,7 @@ void VulkanDevice::GetGpuTimings(RgGpuTimings *pResult) const
                      : renderResolution.IsNvDlssEnabled() ? "DLSS"
                      : "none";
     snprintf(pResult->upscalerName, sizeof(pResult->upscalerName), "%s", name);
+    pResult->frameGenerationActive = frameGeneration && frameGeneration->IsGenerating();
 }
 
 void VulkanDevice::Print(const char *pMessage) const
@@ -1145,6 +1189,7 @@ void RTGL1::VulkanDevice::UploadPortal(const RgPortalUploadInfo *pUploadInfo)
 
 void VulkanDevice::SubmitStaticGeometries()
 {
+    WaitForFrameGenerationPresents();
     scene->SubmitStatic();
 }
 

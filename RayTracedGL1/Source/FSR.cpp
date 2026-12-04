@@ -464,7 +464,7 @@ RTGL1::FramebufferImageIndex RTGL1::FSR::Apply(
     // RCAS inside FSR replaces RTGL1's own CAS pass (see RenderResolutionHelper::IsCASInsideFSR)
     info.enableSharpening   = renderResolution.IsCASInsideFSR();
     info.sharpness          = renderResolution.GetSharpeningIntensity();
-    info.frameTimeDelta     = timeDelta;
+    info.frameTimeDelta     = timeDelta * 1000.0f; // RTGL1 keeps seconds, FSR expects milliseconds
     info.preExposure        = 1.0f;
     info.reset              = m_resetHistory;
     info.cameraNear         = nearPlane;

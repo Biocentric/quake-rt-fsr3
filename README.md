@@ -30,6 +30,7 @@ Untested builds are also available as artifacts of each [CI run](../../actions).
 - Device creation enables `shaderInt8` and `shaderIntegerDotProduct` where the GPU supports them (used by the INT8 FSR 4 models).
 - FSR reactive mask: `FINAL` is copied to the new `FinalOpaque` image before rasterized (alpha-blended) geometry is drawn; afterwards the FidelityFX generate-reactive dispatch writes `FsrReactive`, which is passed to the upscaler. Switch: `RgDrawFrameRenderResolutionParams::disableFsrReactiveMask`.
 - `Source/GpuProfiler.{h,cpp}` and `rgGetGpuTimings()`: timestamp queries around 13 renderer stages, read back one frame-index cycle later (no stall) and smoothed.
+- `Source/FrameGeneration.{h,cpp}`: FSR frame generation through the FSR SDK 2.4 Vulkan proxy swapchain (`RgInstanceCreateInfo::enableFsrFrameGeneration`, per frame `RgDrawFrameFrameGenerationParams`). `Swapchain` uses the replacement create/acquire/present functions. `Queues` reserves the extra present, async compute and image acquire queues, with per-queue locks where a queue has to be shared. A HUD-less copy of each frame goes to FSR, and the prepare pass uses the same depth, motion vectors and jitter as the upscaler. The timeline semaphore feature is enabled.
 - Kept from the f1am3d port: the AMD VMA pool fix, the missing `VK_KHR_get_memory_requirements2`, and the denoiser history clamp (less muzzle-flash burn-in).
 - `CMakeLists.txt`: `FFX_SDK_DIR` points to a FidelityFX-SDK v2.4.0 checkout.
 
@@ -37,9 +38,10 @@ Untested builds are also available as artifacts of each [CI run](../../actions).
 
 - New cvar `rt_fsr_version` (0 = best available, the default; 3 = FSR 3.1; 2 = FSR 2). `rt_upscale_fsr2` stays the quality mode, so old configs keep working.
 - New cvar `rt_fsr_reactive` (default 1) and console command `rt_gputimes`.
+- New cvars `rt_framegen` (read at startup, also `-framegen`) and `rt_framegen_debug`.
 - The menu row now reads "AMD FSR".
 
-**package/**: launchers, the handheld presets `id1/handheld.cfg` and `id1/handheld-eco.cfg`, and `Copy-Steam-Expansions.ps1`.
+**package/**: launchers, the handheld presets `id1/handheld.cfg`, `id1/handheld-eco.cfg` and `id1/handheld-framegen.cfg`, and `Copy-Steam-Expansions.ps1`.
 
 ## Building
 

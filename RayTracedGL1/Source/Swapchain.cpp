@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 #include "Swapchain.h"
+#include "FrameGeneration.h"
 
 #include <algorithm>
 #include <utility>
@@ -166,6 +167,12 @@ VkExtent2D Swapchain::GetOptimalExtent() const
     return surfCapabilities.currentExtent;
 }
 
+void Swapchain::SetFrameGeneration(std::shared_ptr<FrameGeneration> fg)
+{
+    assert(swapchain == VK_NULL_HANDLE);
+    frameGeneration = std::move(fg);
+}
+
 bool Swapchain::RequestVsync(bool enable)
 {
     requestedVsync = enable;
@@ -184,10 +191,15 @@ void Swapchain::AcquireImage(VkSemaphore imageAvailableSemaphore)
 
     while (true)
     {
-        VkResult r = vkAcquireNextImageKHR(
-            device, swapchain, UINT64_MAX,
-            imageAvailableSemaphore,
-            VK_NULL_HANDLE, &currentSwapchainIndex);
+        VkResult r = usingFrameGeneration
+            ? frameGeneration->AcquireNextImage(
+                swapchain, UINT64_MAX,
+                imageAvailableSemaphore,
+                VK_NULL_HANDLE, &currentSwapchainIndex)
+            : vkAcquireNextImageKHR(
+                device, swapchain, UINT64_MAX,
+                imageAvailableSemaphore,
+                VK_NULL_HANDLE, &currentSwapchainIndex);
 
         if (r == VK_SUCCESS)
         {
@@ -267,7 +279,17 @@ void Swapchain::Present(const std::shared_ptr<Queues> &queues, VkSemaphore rende
     presentInfo.pImageIndices = &currentSwapchainIndex;
     presentInfo.pResults = nullptr;
 
-    VkResult r = vkQueuePresentKHR(queues->GetGraphics(), &presentInfo);
+    VkResult r;
+    if (usingFrameGeneration)
+    {
+        // the proxy presents from its own thread; it uses the game queue only inside this call
+        r = frameGeneration->QueuePresent(queues->GetGraphics(), &presentInfo);
+    }
+    else
+    {
+        std::lock_guard<std::recursive_mutex> l(queues->GetLock(queues->GetGraphics()));
+        r = vkQueuePresentKHR(queues->GetGraphics(), &presentInfo);
+    }
 
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
     {
@@ -282,6 +304,10 @@ bool Swapchain::TryRecreate(const VkExtent2D &newExtent, bool vsync)
         return false;
     }
 
+    if (usingFrameGeneration)
+    {
+        frameGeneration->WaitForPresents();
+    }
     cmdManager->WaitDeviceIdle();
 
     VkSwapchainKHR old = DestroyWithoutSwapchain();
@@ -338,21 +364,68 @@ void Swapchain::Create(uint32_t newWidth, uint32_t newHeight, bool vsync, VkSwap
     swapchainInfo.clipped = VK_FALSE;
     swapchainInfo.oldSwapchain = oldSwapchain;
 
-    r = vkCreateSwapchainKHR(device, &swapchainInfo, nullptr, &swapchain);
-    VK_CHECKERROR(r);
+    bool createdByFrameGeneration = false;
 
-    if (oldSwapchain != VK_NULL_HANDLE)
+    if (frameGeneration && !frameGenerationFailed)
     {
-        vkDestroySwapchainKHR(device, oldSwapchain, nullptr);
+        // AMD: the proxy adds its own buffering, double buffering is enough on the application side
+        swapchainInfo.minImageCount = std::max(2U, surfCapabilities.minImageCount);
+        if (surfCapabilities.maxImageCount > 0)
+        {
+            swapchainInfo.minImageCount = std::min(swapchainInfo.minImageCount, surfCapabilities.maxImageCount);
+        }
+
+        // usingFrameGeneration: oldSwapchain is the proxy, recreated in place
+        VkSwapchainKHR proxy = usingFrameGeneration ? oldSwapchain : VK_NULL_HANDLE;
+        if (!usingFrameGeneration && oldSwapchain != VK_NULL_HANDLE)
+        {
+            vkDestroySwapchainKHR(device, oldSwapchain, nullptr);
+        }
+        oldSwapchain = VK_NULL_HANDLE;
+
+        if (frameGeneration->CreateSwapchain(swapchainInfo, &proxy))
+        {
+            swapchain                = proxy;
+            usingFrameGeneration     = true;
+            createdByFrameGeneration = true;
+        }
+        else
+        {
+            // fall back to a normal swapchain for the rest of the session
+            if (usingFrameGeneration)
+            {
+                frameGeneration->DestroySwapchain(proxy);
+            }
+            usingFrameGeneration  = false;
+            frameGenerationFailed = true;
+            swapchainInfo.minImageCount = imageCount;
+        }
     }
 
-    r = vkGetSwapchainImagesKHR(device, swapchain, &imageCount, nullptr);
+    if (!createdByFrameGeneration)
+    {
+        swapchainInfo.oldSwapchain = oldSwapchain;
+
+        r = vkCreateSwapchainKHR(device, &swapchainInfo, nullptr, &swapchain);
+        VK_CHECKERROR(r);
+
+        if (oldSwapchain != VK_NULL_HANDLE)
+        {
+            vkDestroySwapchainKHR(device, oldSwapchain, nullptr);
+        }
+    }
+
+    r = usingFrameGeneration
+        ? frameGeneration->GetSwapchainImages(swapchain, &imageCount, nullptr)
+        : vkGetSwapchainImagesKHR(device, swapchain, &imageCount, nullptr);
     VK_CHECKERROR(r);
 
     swapchainImages.resize(imageCount);
     swapchainViews.resize(imageCount);
 
-    r = vkGetSwapchainImagesKHR(device, swapchain, &imageCount, swapchainImages.data());
+    r = usingFrameGeneration
+        ? frameGeneration->GetSwapchainImages(swapchain, &imageCount, swapchainImages.data())
+        : vkGetSwapchainImagesKHR(device, swapchain, &imageCount, swapchainImages.data());
     VK_CHECKERROR(r);
 
     for (uint32_t i = 0; i < imageCount; i++)
@@ -394,8 +467,22 @@ void Swapchain::Create(uint32_t newWidth, uint32_t newHeight, bool vsync, VkSwap
 
 void Swapchain::Destroy()
 {
+    if (usingFrameGeneration)
+    {
+        frameGeneration->WaitForPresents();
+    }
+
     VkSwapchainKHR old = DestroyWithoutSwapchain();
-    vkDestroySwapchainKHR(device, old, nullptr);
+
+    if (usingFrameGeneration)
+    {
+        frameGeneration->DestroySwapchain(old);
+        usingFrameGeneration = false;
+    }
+    else if (old != VK_NULL_HANDLE)
+    {
+        vkDestroySwapchainKHR(device, old, nullptr);
+    }
 }
 
 VkSwapchainKHR RTGL1::Swapchain::DestroyWithoutSwapchain()

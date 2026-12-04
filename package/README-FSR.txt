@@ -35,6 +35,23 @@ For more speed, run the game at 1280x800 and let the driver scale it to the scre
 Play-Handheld-Eco.bat (id1\handheld-eco.cfg) goes further for lower power and heat:
 28 % internal resolution, no bloom, no chromatic aberration, no volumetric light.
 
+FSR FRAME GENERATION (in-game, no AMD Software needed)
+-----------------------------------------------------
+Play-Handheld-FrameGen.bat starts the game with AMD FSR frame generation (FSR SDK 2.4):
+one generated frame between each pair of rendered frames, so 40 rendered fps show as 80.
+  * It is chosen at startup (it needs a different swapchain): the launcher passes
+    +set rt_framegen 1. While playing, "rt_framegen 0" / "rt_framegen 1" switch it off/on.
+  * Cap the rendered frame rate at HALF your screen's refresh rate (host_maxfps in
+    id1\handheld-framegen.cfg): 30 for 60 Hz, 40 for 80 Hz, 60 for 120 Hz. With VRR /
+    FreeSync anything inside its range works.
+  * Input lag is that of the rendered frame rate plus a little; AMD designed FSR 3.1 frame
+    generation for 60+ rendered fps, so at 30-40 fast motion shows some smearing.
+  * The HUD is kept out of the interpolation (a HUD-less copy of each frame is given to FSR).
+  * rt_framegen_debug 1 draws AMD's pacing/tear lines to check it is running; rt_gputimes
+    also reports whether it is on. If the console says the proxy swapchain is not available,
+    the game runs normally without it.
+  * Play-Handheld.bat and Play-Handheld-Eco.bat start with frame generation off.
+
 Where does the frame go? Open the console (~) in a busy scene and type
     rt_gputimes
 It lists the GPU milliseconds per renderer stage (smoothed). At very low internal
@@ -54,6 +71,8 @@ SETTINGS (console)
                          5 custom (render scale from rt_renderscale, 20-100 %)
   rt_fsr_version  0|3|2  0 = best available (default), 3 = force FSR 3.1, 2 = force FSR 2
   rt_fsr_reactive 1|0    reactive mask for particles/explosions (default 1)
+  rt_framegen     0|1    FSR frame generation (startup: +set rt_framegen 1 or -framegen)
+  rt_framegen_debug 0|1  frame generation debug lines
   rt_gputimes            print GPU time per renderer stage
   rt_ef_chraber   0..1   chromatic aberration (default 0.3, 0 skips the pass)
   rt_bloom_intensity N   bloom (0 skips the bloom passes)
@@ -63,7 +82,7 @@ SETTINGS (console)
 
 FILES ADDED BY THIS BUILD
 -------------------------
-  amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll
+  amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll, amd_fidelityfx_framegeneration_vk.dll
       AMD FSR SDK 2.4.0, AMD-signed binaries, redistributed under licenses\AMD-FSR-SDK-license.md
   RayTracedGL1.dll, vkQuake.exe, ovrd\shaders\*.spv   rebuilt from https://github.com/Biocentric/quake-rt-fsr3
 

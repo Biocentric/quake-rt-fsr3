@@ -180,6 +180,8 @@ task_handle_t prev_end_rendering_task = INVALID_TASK_HANDLE;
 	CVAR_DEF_T (rt_upscale_fsr2, "2") \
 	CVAR_DEF_T (rt_fsr_version, "0") \
 	CVAR_DEF_T (rt_fsr_reactive, "1") \
+	CVAR_DEF_T (rt_framegen, "0") \
+	CVAR_DEF_T (rt_framegen_debug, "0") \
 	CVAR_DEF_T (rt_upscale_dlss, "0") \
 	\
 	CVAR_DEF_T (rt_sensit_dir, "0.4") \
@@ -586,6 +588,9 @@ static void RT_ReloadShaders (void)
 	request_shaders_reload = true;
 }
 
+// true if the RTGL1 instance was created with the FSR frame generation swapchain
+static qboolean rt_framegen_instance = false;
+
 /*
 =================
 RT_GpuTimes_f -- "rt_gputimes": GPU time per renderer stage, to see where the frame goes
@@ -605,6 +610,10 @@ static void RT_GpuTimes_f (void)
 
 	Con_Printf ("GPU %.2f ms/frame (smoothed), render %ux%u -> output %ux%u, upscaler: %s\n",
 		t.totalMs, t.renderWidth, t.renderHeight, t.upscaledWidth, t.upscaledHeight, t.upscalerName);
+	Con_Printf ("FSR frame generation: %s\n",
+		t.frameGenerationActive ? "on (generated frames are not in these numbers)"
+		: rt_framegen_instance ? "not generating (rt_framegen is 0, or the driver refused it: see the startup messages)"
+		: "not started (rt_framegen 1, then restart the game)");
 	for (i = 0; i < t.stageCount && i < RG_GPU_TIMINGS_MAX_STAGES; i++)
 	{
 		Con_Printf ("  %-16s %6.2f ms  %4.1f%%\n", t.stageNames[i], t.stageMs[i],
@@ -716,7 +725,12 @@ static void GL_InitInstance (void)
 		.overridenNormalTextureIsSRGB = false,
 
 		.pWaterNormalTexturePath = pWaterTexturePath,
+
+		// FSR frame generation needs a different swapchain: decided at startup
+		// (rt_framegen from config.cfg / +set rt_framegen 1, or -framegen)
+		.enableFsrFrameGeneration = CVAR_TO_BOOL (rt_framegen) || COM_CheckParm ("-framegen"),
 	};
+	rt_framegen_instance = info.enableFsrFrameGeneration;
 
 	RgResult r = rgCreateInstance (&info, &vulkan_globals.instance);
 	RG_CHECK (r);
@@ -1264,6 +1278,18 @@ static void GL_EndRenderingTask (end_rendering_parms_t *parms)
 	float cameranear = GL_GetCameraNear (DEG2RAD (r_fovx), DEG2RAD (r_fovy));
 	float camerafar = GL_GetCameraFar ();
 
+	static qboolean framegen_restart_warned = false;
+	if (CVAR_TO_BOOL (rt_framegen) && !rt_framegen_instance && !framegen_restart_warned)
+	{
+		Con_Printf ("rt_framegen: restart the game to turn on FSR frame generation\n");
+		framegen_restart_warned = true;
+	}
+	RgDrawFrameFrameGenerationParams framegen_params = {
+		.enable = rt_framegen_instance && CVAR_TO_BOOL (rt_framegen),
+		.resetHistory = false,
+		.debugView = CVAR_TO_BOOL (rt_framegen_debug),
+	};
+
 	RgDrawFrameInfo info = {
 		.worldUpVector = {0, 0, 1},
 		.fovYRadians = DEG2RAD (r_fovy),
@@ -1294,6 +1320,7 @@ static void GL_EndRenderingTask (end_rendering_parms_t *parms)
 				.pRadialBlur = cl.intermission ? NULL : &radial_effect,
 			},
 		.pDebugParams = &debug_params,
+		.pFrameGenerationParams = &framegen_params,
 	};
 	memcpy (info.view, vulkan_globals.view_matrix, 16 * sizeof(float));
 
@@ -1469,7 +1496,7 @@ void VID_Init (void)
 	int         display_width, display_height, display_refreshrate;
 	qboolean    fullscreen;
 	const char *read_vars[] = {"vid_fullscreen",        "vid_width",    "vid_height", "vid_refreshrate", "vid_vsync",
-	                           "vid_desktopfullscreen", "vid_borderless"};
+	                           "vid_desktopfullscreen", "vid_borderless", "rt_framegen"};
 #define num_readvars (sizeof (read_vars) / sizeof (read_vars[0]))
 
 	Cvar_RegisterVariable (&vid_fullscreen);  // johnfitz

@@ -27,9 +27,12 @@
 #include "PhysicalDevice.h"
 #include "CommandBufferManager.h"
 #include "ISwapchainDependency.h"
+#include "Queues.h"
 
 namespace RTGL1
 {
+
+class FrameGeneration;
 
 class Swapchain
 {
@@ -45,6 +48,10 @@ public:
     Swapchain(Swapchain &&other) noexcept = delete;
     Swapchain &operator=(const Swapchain &other) = delete;
     Swapchain &operator=(Swapchain &&other) noexcept = delete;
+
+    // Use the FSR frame generation proxy swapchain. Call before the first frame.
+    void SetFrameGeneration(std::shared_ptr<FrameGeneration> frameGeneration);
+    bool IsFrameGenerationSwapchain() const { return usingFrameGeneration; }
 
     bool RequestVsync(bool enable);
 
@@ -104,6 +111,10 @@ private:
     uint32_t currentSwapchainIndex;
 
     std::list<std::weak_ptr<ISwapchainDependency>> subscribers;
+
+    std::shared_ptr<FrameGeneration> frameGeneration;
+    bool usingFrameGeneration = false;
+    bool frameGenerationFailed = false;
 };
 
 }

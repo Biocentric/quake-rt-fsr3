@@ -79,6 +79,7 @@ set(Sources
     "Source/EffectBase.cpp"
     "Source/LightGrid.cpp"
     "Source/GpuProfiler.cpp"
+    "Source/FrameGeneration.cpp"
     "Source/Stb/stb_image.cpp"
     "Source/ImageLoaderDev.cpp"
     "Source/PortalList.cpp"
@@ -218,13 +219,14 @@ target_sources(RayTracedGL1 PRIVATE
 target_include_directories(RayTracedGL1 PRIVATE
     "${FFX_KIT_DIR}/api/include"
     "${FFX_KIT_DIR}/upscalers/include"
+    "${FFX_KIT_DIR}/framegeneration/include"
 )
 
 if (WIN32)
     target_link_libraries(RayTracedGL1 PRIVATE
         "${FFX_KIT_DIR}/signedbin/amd_fidelityfx_loader_vk.lib"
     )
-    foreach(FFX_DLL amd_fidelityfx_loader_vk.dll amd_fidelityfx_upscaler_vk.dll)
+    foreach(FFX_DLL amd_fidelityfx_loader_vk.dll amd_fidelityfx_upscaler_vk.dll amd_fidelityfx_framegeneration_vk.dll)
         add_custom_command(TARGET RayTracedGL1 POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${FFX_KIT_DIR}/signedbin/${FFX_DLL}"

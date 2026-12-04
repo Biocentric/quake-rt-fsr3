@@ -64,7 +64,7 @@ VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
 
     // create selected physical device
     physDevice = std::make_shared< PhysicalDevice >( instance );
-    queues     = std::make_shared< Queues >( physDevice->Get(), surface );
+    queues     = std::make_shared< Queues >( physDevice->Get(), surface, !!info->enableFsrFrameGeneration );
 
     // create vulkan device and set extension function pointers
     CreateDevice();
@@ -82,6 +82,19 @@ VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
     uniform             = std::make_shared<GlobalUniform>(device, memAllocator);
 
     swapchain           = std::make_shared<Swapchain>(device, surface, physDevice->Get(), cmdManager);
+
+    if (info->enableFsrFrameGeneration)
+    {
+        if (queues->HasFrameGenerationQueues())
+        {
+            frameGeneration = std::make_shared<FrameGeneration>(device, physDevice->Get(), queues, userPrint.get());
+            swapchain->SetFrameGeneration(frameGeneration);
+        }
+        else
+        {
+            userPrint->Print("FSR frame generation: the GPU has no free queue that can present, frame generation is off");
+        }
+    }
 
     // for world samplers with modifyable lod biad
     worldSamplerManager     = std::make_shared<SamplerManager>(device, 8, info->textureSamplerForceMinificationFilterLinear);
@@ -300,11 +313,13 @@ VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
 
 VulkanDevice::~VulkanDevice()
 {
+    WaitForFrameGenerationPresents();
     vkDeviceWaitIdle(device);
 
     physDevice.reset();
     queues.reset();
     swapchain.reset();
+    frameGeneration.reset();
     cmdManager.reset();
     framebuffers.reset();
     restirBuffers.reset();
@@ -578,6 +593,8 @@ void VulkanDevice::CreateDevice()
     vulkan12Features.bufferDeviceAddress = 1;
     vulkan12Features.shaderFloat16 = 1;
     vulkan12Features.drawIndirectCount = 1;
+    // required by the FSR frame generation swapchain; core in Vulkan 1.2, supported by all RT GPUs
+    vulkan12Features.timelineSemaphore = 1;
 
     VkPhysicalDeviceVulkan13Features vulkan13Features = {};
     vulkan13Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;

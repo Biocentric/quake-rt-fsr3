@@ -162,7 +162,13 @@ void CommandBufferManager::Submit(VkCommandBuffer cmd, VkFence fence)
     VkQueue q = qs[cmd];
     qs.erase(cmd);
 
-    r = vkQueueSubmit(q, 1, &submitInfo, fence);
+    {
+        // the FSR frame generation swapchain may submit to shared queues from its own thread
+        auto qs_ = queues.lock();
+        std::unique_lock<std::recursive_mutex> l;
+        if (qs_) { l = std::unique_lock<std::recursive_mutex>(qs_->GetLock(q)); }
+        r = vkQueueSubmit(q, 1, &submitInfo, fence);
+    }
     VK_CHECKERROR(r);
 }
 
@@ -188,7 +194,13 @@ void CommandBufferManager::Submit(VkCommandBuffer cmd, VkSemaphore waitSemaphore
     VkQueue q = qs[cmd];
     qs.erase(cmd);
 
-    r = vkQueueSubmit(q, 1, &submitInfo, fence);
+    {
+        // the FSR frame generation swapchain may submit to shared queues from its own thread
+        auto qs_ = queues.lock();
+        std::unique_lock<std::recursive_mutex> l;
+        if (qs_) { l = std::unique_lock<std::recursive_mutex>(qs_->GetLock(q)); }
+        r = vkQueueSubmit(q, 1, &submitInfo, fence);
+    }
     VK_CHECKERROR(r);
 }
 
@@ -197,6 +209,7 @@ void CommandBufferManager::WaitGraphicsIdle()
 {
     if (auto qs = queues.lock())
     {
+        std::lock_guard<std::recursive_mutex> l(qs->GetLock(qs->GetGraphics()));
         VkResult r = vkQueueWaitIdle(qs->GetGraphics());
         VK_CHECKERROR(r);
     }
@@ -206,6 +219,7 @@ void CommandBufferManager::WaitComputeIdle()
 {
     if (auto qs = queues.lock())
     {
+        std::lock_guard<std::recursive_mutex> l(qs->GetLock(qs->GetCompute()));
         VkResult r = vkQueueWaitIdle(qs->GetCompute());
         VK_CHECKERROR(r);
     }
@@ -215,6 +229,7 @@ void CommandBufferManager::WaitTransferIdle()
 {
     if (auto qs = queues.lock())
     {
+        std::lock_guard<std::recursive_mutex> l(qs->GetLock(qs->GetTransfer()));
         VkResult r = vkQueueWaitIdle(qs->GetTransfer());
         VK_CHECKERROR(r);
     }

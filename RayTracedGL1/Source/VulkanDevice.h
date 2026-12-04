@@ -54,6 +54,7 @@
 #include "LightGrid.h"
 #include "FSR.h"
 #include "GpuProfiler.h"
+#include "FrameGeneration.h"
 #include "FrameState.h"
 #include "LibraryConfig.h"
 #include "PortalList.h"
@@ -178,6 +179,7 @@ private:
     std::shared_ptr<Bloom>                  bloom;
     std::shared_ptr<FSR>                    amdFsr;
     std::unique_ptr<GpuProfiler>            gpuProfiler;
+    std::shared_ptr<FrameGeneration>        frameGeneration;
     std::shared_ptr<DLSS>                   nvDlss;
     std::shared_ptr<Sharpening>             sharpening;
     std::shared_ptr<EffectWipe>                 effectWipe;
@@ -211,6 +213,10 @@ private:
     // Last upscale technique requested by the application; used to detect
     // actual FSR version switches (FSR 2 <-> FSR 3.1) without polling each frame.
     std::optional<RgRenderUpscaleTechnique> lastUpscaleTechnique;
+    std::optional<ResolutionState>          lastResolutionState;
+
+    // the FSR frame generation proxy presents from its own thread: drain it before vkDeviceWaitIdle
+    void WaitForFrameGenerationPresents();
 
     double                                  previousFrameTime;
     double                                  currentFrameTime;

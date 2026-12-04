@@ -55,7 +55,7 @@ jobs:
         run: |
           $dst = "RayTracedGL1/External/FidelityFX-SDK"
           git clone --depth 1 --branch $env:FFX_SDK_TAG --filter=blob:none --sparse https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git $dst
-          git -C $dst sparse-checkout set --no-cone /Kits/FidelityFX/api/ /Kits/FidelityFX/upscalers/include/ /Kits/FidelityFX/signedbin/ /docs/license.md
+          git -C $dst sparse-checkout set --no-cone /Kits/FidelityFX/api/ /Kits/FidelityFX/upscalers/include/ /Kits/FidelityFX/framegeneration/include/ /Kits/FidelityFX/signedbin/ /docs/license.md
           Get-ChildItem "$dst/Kits/FidelityFX/signedbin" | Format-Table Name, Length
 
       - name: Compile RTGL1 shaders
@@ -115,7 +115,7 @@ jobs:
           $exe = Get-ChildItem "$vkOut/*.exe" | Select-Object -First 1
           Copy-Item $exe.FullName "stage/vkQuake.exe" -Force
           Copy-Item "$rtOut/RayTracedGL1.dll" stage -Force
-          Copy-Item "$ffxBin/amd_fidelityfx_loader_vk.dll", "$ffxBin/amd_fidelityfx_upscaler_vk.dll" stage -Force
+          Copy-Item "$ffxBin/amd_fidelityfx_loader_vk.dll", "$ffxBin/amd_fidelityfx_upscaler_vk.dll", "$ffxBin/amd_fidelityfx_framegeneration_vk.dll" stage -Force
 
           # shaders must match the RTGL1 build exactly: replace the whole set
           Remove-Item "stage/ovrd/shaders" -Recurse -Force
@@ -132,7 +132,7 @@ jobs:
           Rename-Item "stage/Readme.txt" "Readme-original-1.0.2.txt"
 
           # sanity: everything the game needs is there
-          foreach ($f in 'vkQuake.exe','RayTracedGL1.dll','amd_fidelityfx_loader_vk.dll','amd_fidelityfx_upscaler_vk.dll','SDL2.dll','ovrd/shaders/RtRaygenPrimary.rgen.spv','ovrd/shaders/CmSVGFAtrous_Iter0.comp.spv') {
+          foreach ($f in 'vkQuake.exe','RayTracedGL1.dll','amd_fidelityfx_loader_vk.dll','amd_fidelityfx_upscaler_vk.dll','amd_fidelityfx_framegeneration_vk.dll','SDL2.dll','ovrd/shaders/RtRaygenPrimary.rgen.spv','ovrd/shaders/CmSVGFAtrous_Iter0.comp.spv') {
             if (-not (Test-Path "stage/$f")) { throw "missing $f in package" }
           }
 
