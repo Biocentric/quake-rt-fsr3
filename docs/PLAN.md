@@ -4,6 +4,14 @@ Written 2026-12-03. Nothing has been built or measured yet. This plan comes from
 
 **Status (2026-12-03):** Phase 1 core is in this repository: FSR SDK 2.4 with best-available provider selection, plus the `rt_fsr_version` cvar. It is built by CI and has not yet been tested on hardware. Reactive and transparency masks (Phase 1, step 4) are still open. The Phase 0 preset ships as `package/id1/handheld.cfg`.
 
+**Status 2026-12-04:**
+- **Phase 0 result on the handheld:** 40 fps at max TDP, with all tweaks, lowered output resolution and FSR Ultra Performance. It works, but it is at the power and heat limit.
+- **v0.2.0 adds:**
+  - FSR reactive mask (Phase 1, step 4), via a FINAL copy plus FidelityFX generate-reactive. `rt_fsr_reactive` toggles it.
+  - `rt_gputimes`: a per-stage GPU timer. This is the Phase 3 "profile first" tool, so it runs on the handheld itself, no RGP needed.
+  - `handheld-eco.cfg`: 28 % render scale, no bloom, no chromatic aberration, no volumetrics.
+- **Next:** get `rt_gputimes` output from the handheld in a busy scene, then pick the Phase 3 item that targets the largest stage. At UP the output-resolution stages (FSR, post effects, HUD) are expected to dominate, which would make a lower output resolution the next lever.
+
 ---
 
 ## 1. Executive summary
