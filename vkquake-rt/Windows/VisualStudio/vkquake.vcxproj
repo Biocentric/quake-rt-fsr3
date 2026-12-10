@@ -237,6 +237,7 @@ copy "$(RTGL1_SDK_PATH)\Build\x64-Release\RayTracedGL1.dll" "$(TargetDir)"</Comm
     <ClCompile Include="..\..\Quake\bgmusic.c" />
     <ClCompile Include="..\..\Quake\cd_sdl.c" />
     <ClCompile Include="..\..\Quake\cfgfile.c" />
+    <ClCompile Include="..\..\Quake\steam.c" />
     <ClCompile Include="..\..\Quake\chase.c" />
     <ClCompile Include="..\..\Quake\cl_demo.c" />
     <ClCompile Include="..\..\Quake\cl_input.c" />
@@ -334,6 +335,7 @@ copy "$(RTGL1_SDK_PATH)\Build\x64-Release\RayTracedGL1.dll" "$(TargetDir)"</Comm
     <ClInclude Include="..\..\Quake\bspfile.h" />
     <ClInclude Include="..\..\Quake\cdaudio.h" />
     <ClInclude Include="..\..\Quake\cfgfile.h" />
+    <ClInclude Include="..\..\Quake\steam.h" />
     <ClInclude Include="..\..\Quake\client.h" />
     <ClInclude Include="..\..\Quake\cmd.h" />
     <ClInclude Include="..\..\Quake\common.h" />

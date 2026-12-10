@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "bgmusic.h"
+#include "steam.h"
 #include "tasks.h"
 #include <setjmp.h>
 
@@ -799,6 +800,67 @@ static void CL_LoadCSProgs (void)
 
 /*
 ==================
+Host_UpdateSteamStatus
+
+Updates the Steam rich presence status when the map or
+player counts change (from Ironwail / vkQuake)
+==================
+*/
+static void Host_UpdateSteamStatus (void)
+{
+	static double nextupdate = 0.0;
+	static char   lastmap[sizeof (cl.levelname)];
+	static int    lastplayers = -1, lastmaxplayers = -1;
+	char          mapname[sizeof (cl.levelname)];
+	int           players = 0, maxplayers = 0, i;
+
+	if (!Steam_IsActive () || realtime < nextupdate)
+		return;
+	nextupdate = realtime + 0.25;
+
+	mapname[0] = '\0';
+	if (cls.state == ca_connected && cl.worldmodel)
+	{
+		// strip Quake color codes and control characters from the level name
+		const char *src = cl.levelname;
+		size_t      len = 0;
+		while (*src && len < sizeof (mapname) - 1)
+		{
+			char c = (char)(*src++ & 0x7f);
+			if (c >= 32)
+				mapname[len++] = c;
+		}
+		mapname[len] = '\0';
+		if (!mapname[0])
+			COM_StripExtension (COM_SkipPath (cl.worldmodel->name), mapname, sizeof (mapname));
+
+		maxplayers = cl.maxclients;
+		for (i = 0; i < cl.maxclients; i++)
+			if (cl.scores[i].name[0])
+				players++;
+	}
+
+	if (!strcmp (mapname, lastmap) && players == lastplayers && maxplayers == lastmaxplayers)
+		return;
+	q_strlcpy (lastmap, mapname, sizeof (lastmap));
+	lastplayers = players;
+	lastmaxplayers = maxplayers;
+
+	if (!mapname[0])
+		Steam_SetStatus_Menu ();
+	else if (maxplayers > 1)
+		Steam_SetStatus_Multiplayer (players, maxplayers, mapname);
+	else
+		Steam_SetStatus_SinglePlayer (mapname);
+}
+
+static void Host_SteamStatus_f (void)
+{
+	Con_Printf ("%s\n", Steam_StatusText ());
+}
+
+/*
+==================
 Host_Frame
 
 Runs all active servers
@@ -917,6 +979,8 @@ void _Host_Frame (double time)
 
 	CDAudio_Update ();
 
+	Host_UpdateSteamStatus ();
+
 	if (host_speeds.value)
 	{
 		pass1 = (time1 - time3) * 1000;
@@ -983,6 +1047,7 @@ void Host_Init (void)
 	Cvar_Init (); // johnfitz
 	COM_Init ();
 	COM_InitFilesystem ();
+	Steam_InitForQuake (); // achievements, play time and friends status (needs the Steam copy of Quake)
 	Host_InitLocal ();
 	W_LoadWadFile (); // johnfitz -- filename is now hard-coded for honesty
 	if (cls.state != ca_dedicated)
@@ -1028,7 +1093,10 @@ void Host_Init (void)
 #endif
 	LOC_Init (); // for 2021 rerelease support.
 
+	Cmd_AddCommand ("steam_status", Host_SteamStatus_f);
+
 	host_initialized = true;
+	Con_Printf ("%s\n", Steam_StatusText ());
 	Con_Printf ("\n========= Quake Initialized =========\n\n");
 
 	if (cls.state != ca_dedicated)
@@ -1086,6 +1154,8 @@ void Host_Shutdown (void)
 		IN_Shutdown ();
 		VID_Shutdown ();
 	}
+
+	Steam_Shutdown ();
 
 	LOG_Close ();
 

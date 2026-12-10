@@ -11,6 +11,10 @@ Written 2026-12-03. Nothing has been built or measured yet. This plan comes from
   - `rt_gputimes`: a per-stage GPU timer. This is the Phase 3 "profile first" tool, so it runs on the handheld itself, no RGP needed.
   - `handheld-eco.cfg`: 28 % render scale, no bloom, no chromatic aberration, no volumetrics.
 - **v0.3.0 (Phase 4, built in):** in-game FSR frame generation via the FSR SDK 2.4 Vulkan proxy swapchain. The user prefers this over AMD Software/AFMF. Enabled at startup with `rt_framegen 1` (`Play-Handheld-FrameGen.bat`). It uses a HUD-less copy for the HUD, runs interpolation on the game queue (no async), and adds extra present/async/acquire queues. It is the riskiest change: it replaces the swapchain path. Without `rt_framegen 1`, behaviour is the same as v0.2.
+- **v0.4.0 (Steam):** achievements, play time and rich presence through the user's own Steam copy of Quake (app 2310).
+  - `vkquake-rt/Quake/steam.c` is ported from Ironwail / vkQuake 1.35+ (GPL-2.0+). It loads `<Quake>/rerelease/steam_api64.dll` at runtime and forwards `svc_achievement` from the rerelease game code. Console command `steam_status`; `-nosteam` turns it off.
+  - The 1996 data has no achievements. `Copy-Steam-Expansions` now also copies `rerelease/id1` into `remaster/`. `Play-Remaster.bat` and the add-on launchers run with `-game remaster` underneath, and the original `id1` stays as it is.
+  - To check on hardware: that `steam_status` says connected, and that the remaster maps and models look right with the RT materials.
 - **Next:** get `rt_gputimes` output from the handheld in a busy scene, then pick the Phase 3 item that targets the largest stage. At UP the output-resolution stages (FSR, post effects, HUD) are expected to dominate, which would make a lower output resolution the next lever.
 
 ---

@@ -12,7 +12,7 @@ The game console prints the active version (`FSR: active upscaler version ...`).
 
 ## Install
 
-Download the zip from [Releases](../../releases), unzip it into an empty folder and run `vkQuake.exe`. It finds the Steam version of Quake and copies the game data. `README-FSR.txt` in the zip covers the Steam mission packs (`Copy-Steam-Expansions.bat`) and the handheld preset (`Play-Handheld.bat`).
+Download the zip from [Releases](../../releases), unzip it into an empty folder and run `vkQuake.exe`. It finds the Steam version of Quake and copies the game data. `README-FSR.txt` in the zip covers the Steam mission packs (`Copy-Steam-Expansions.bat`), Steam achievements (`Play-Remaster.bat`) and the handheld preset (`Play-Handheld.bat`).
 
 Untested builds are also available as artifacts of each [CI run](../../actions).
 
@@ -39,9 +39,10 @@ Untested builds are also available as artifacts of each [CI run](../../actions).
 - New cvar `rt_fsr_version` (0 = best available, the default; 3 = FSR 3.1; 2 = FSR 2). `rt_upscale_fsr2` stays the quality mode, so old configs keep working.
 - New cvar `rt_fsr_reactive` (default 1) and console command `rt_gputimes`.
 - New cvars `rt_framegen` (read at startup, also `-framegen`) and `rt_framegen_debug`.
+- `Quake/steam.{c,h}`: Steam achievements, play time and rich presence, ported from [Ironwail](https://github.com/andrei-drexler/ironwail) / [vkQuake](https://github.com/Novum/vkQuake) 1.35+ (GPL-2.0+). It finds the Steam copy of Quake (app 2310), loads its `rerelease/steam_api64.dll` at runtime (not redistributed) and forwards the rerelease game code's `svc_achievement` messages. Unlike vkQuake it doesn't require the game data to live in the Steam folder. Console command `steam_status`; `-nosteam` turns it off.
 - The menu row now reads "AMD FSR".
 
-**package/**: launchers, the handheld presets `id1/handheld.cfg`, `id1/handheld-eco.cfg` and `id1/handheld-framegen.cfg`, and `Copy-Steam-Expansions.ps1`.
+**package/**: launchers, the handheld presets `id1/handheld.cfg`, `id1/handheld-eco.cfg` and `id1/handheld-framegen.cfg`, and `Copy-Steam-Expansions.ps1`. The script also copies the remastered base game (`rerelease/id1`) into `remaster/`, which `Play-Remaster.bat` and the add-on launchers put under the game (`-game remaster`): achievements come from the remaster's game code.
 
 ## Building
 
@@ -64,7 +65,8 @@ See [docs/PLAN.md](docs/PLAN.md). Next steps:
 
 ## Licenses
 
-- vkQuake / vkQuake-RT: GPL-2.0 (`vkquake-rt/LICENSE.txt`)
+- vkQuake / vkQuake-RT: GPL-2.0 (`vkquake-rt/LICENSE.txt`); `steam.c` from Ironwail, GPL-2.0+
+- Steam's `steam_api64.dll` is not included: the game loads it from your own Steam copy of Quake.
 - RayTracedGL1: MIT (`RayTracedGL1/LICENSE`)
 - AMD FSR SDK binaries (`amd_fidelityfx_*_vk.dll`, in the release zip only): AMD's binary redistribution license, included as `licenses/AMD-FSR-SDK-license.md`.
 - Quake game data is not included. You need your own copy (Steam).

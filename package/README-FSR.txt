@@ -16,14 +16,44 @@ INSTALL (Steam version of Quake, including the 2021 re-release)
 1. Unzip everything into an EMPTY folder (not into the Steam Quake folder).
 2. Run vkQuake.exe once. It finds Steam Quake and copies the game data (id1) and music.
    Press F in game to switch between ray traced and classic lighting.
-3. Optional, for the mission packs / add-ons you own on Steam:
+3. Optional, for the mission packs / add-ons you own on Steam and for Steam achievements:
    run Copy-Steam-Expansions.bat once, then use the Play-*.bat files:
+     Play-Remaster.bat                (remastered base game, see STEAM ACHIEVEMENTS below)
      Play-Scourge-of-Armagon.bat      (hipnotic)
      Play-Dissolution-of-Eternity.bat (rogue)
      Play-Dimension-of-the-Past.bat   (dopa)
      Play-Dimension-of-the-Machine.bat (mg1)
    These add-ons come from the 2021 re-release and this engine dates from 2022: not all of them
    may work (an earlier report has a crash in one Dimension of the Past map).
+   Updating from an earlier release: unzip over your folder, but keep your own
+   id1\handheld-eco.cfg if you edited it (don't let Windows replace that file).
+
+STEAM ACHIEVEMENTS, PLAY TIME AND FRIENDS STATUS
+------------------------------------------------
+The game reports to your Steam copy of Quake (app 2310) like the official remaster does:
+achievements unlock, play time counts towards Quake, and friends see "Playing Quake".
+  * Keep Steam running and signed in to the account that owns Quake. If Steam is not running
+    the game says so at startup ("Don't show again" turns the message off).
+  * The console (~) shows the state at startup; type  steam_status  to see it again.
+    "Steam: connected as Quake (app 2310)" means achievements are reported.
+  * Achievements come from the remaster's own game code. The original 1996 data (id1, used by
+    Play-Handheld*.bat) has none, so for the main episodes use Play-Remaster.bat. It runs the
+    remastered base game (copied into the "remaster" folder by Copy-Steam-Expansions.bat).
+    Its saves are kept in "remaster", apart from your original saves in "id1".
+  * The add-on launchers run on the remastered base game too when the "remaster" folder exists,
+    as in the official remaster (Dimension of the Past needs that for its achievements).
+  * Play-Remaster.bat and the add-on launchers use your settings in id1\handheld-eco.cfg.
+  * Achievements that the official engine awards itself (online play, bots), if any, can't unlock.
+  * The engine loads steam_api64.dll from your Steam Quake folder (rerelease); nothing from
+    Valve is included in this zip. Start with -nosteam to turn all of this off.
+
+Add it to your Steam library (optional, for a library tile and Steam Input):
+  Steam > Games > Add a Non-Steam Game to My Library > Browse > pick vkQuake.exe in this folder.
+  Then right-click the new entry > Properties, rename it (e.g. "Quake RT"), and set
+  LAUNCH OPTIONS to:
+      -game remaster +set rt_framegen 0 +exec handheld-eco.cfg
+  The achievements still go to your Quake entry. If they don't show up when started this way,
+  start Play-Remaster.bat with Steam running instead and check steam_status.
 
 HANDHELD (e.g. Radeon 760M)
 ---------------------------
@@ -79,12 +109,14 @@ SETTINGS (console)
   rt_volume_type  0|1|2  volumetric light: off / simple / ray traced
   rt_reflrefr_depth N    reflection/refraction bounces (default 2)
   rt_shadowrays   N      shadow rays for the first N bounces (default 2)
+  steam_status           whether achievements are reported to Steam, or why not
 
 FILES ADDED BY THIS BUILD
 -------------------------
   amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll, amd_fidelityfx_framegeneration_vk.dll
       AMD FSR SDK 2.4.0, AMD-signed binaries, redistributed under licenses\AMD-FSR-SDK-license.md
   RayTracedGL1.dll, vkQuake.exe, ovrd\shaders\*.spv   rebuilt from https://github.com/Biocentric/quake-rt-fsr3
+      (the Steam support in vkQuake.exe is ported from Ironwail / vkQuake, GPL)
 
 Everything else is unchanged from the official Quake: Ray Traced 1.0.2 (AMD) release
 (see Readme-original-1.0.2.txt).

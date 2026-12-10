@@ -276,6 +276,7 @@ OBJS := strlcat.o \
 	crc.o \
 	cvar.o \
 	cfgfile.o \
+	steam.o \
 	host.o \
 	host_cmd.o \
 	mathlib.o \

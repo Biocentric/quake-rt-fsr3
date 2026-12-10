@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // cl_parse.c  -- parse a message received from the server
 
 #include "quakedef.h"
+#include "steam.h"
 #include "bgmusic.h"
 
 const char *svc_strings[128] = {
@@ -2037,7 +2038,12 @@ void CL_ParseServerMessage (void)
 		// used by the 2021 rerelease
 		case svc_achievement:
 			str = MSG_ReadString ();
-			Con_DPrintf ("Ignoring svc_achievement (%s)\n", str);
+			if (cls.demoplayback) // a recorded demo must not unlock achievements
+				Con_DPrintf ("Ignoring achievement \"%s\" in demo playback\n", str);
+			else if (Steam_SetAchievement (str))
+				Con_DPrintf ("Steam achievement \"%s\" set\n", str);
+			else
+				Con_DPrintf ("Couldn't set Steam achievement \"%s\" (%s)\n", str, Steam_StatusText ());
 			break;
 		case svc_localsound:
 			CL_ParseLocalSound ();
